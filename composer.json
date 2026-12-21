@@ -1,0 +1,46 @@
+{
+    "name": "coresmart/determly-assistant",
+    "description": "An in-app AI assistant for Laravel apps: named agents, tools that ask before they change anything, a Persona chat panel, and one registry every package plugs into.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": ["laravel", "ai", "assistant", "agent", "chat", "persona"],
+    "require": {
+        "php": "^8.3",
+        "illuminate/contracts": "^12.0|^13.0",
+        "illuminate/http": "^12.0|^13.0",
+        "illuminate/routing": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0",
+        "laravel/ai": "^1.6"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.27",
+        "orchestra/testbench": "^10.0|^11.0",
+        "phpunit/phpunit": "^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Coresmart\\DetermlyAssistant\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Coresmart\\DetermlyAssistant\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Coresmart\\DetermlyAssistant\\DetermlyAssistantServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "format": "pint"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "config": {
+        "sort-packages": true
+    }
+}

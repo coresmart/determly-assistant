@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "description": "The chat panel's npm peers. Apps install these themselves; this file only lists them and lets the package type-check its React.",
+  "peerDependencies": {
+    "@inertiajs/react": "^2.0 || ^3.0",
+    "@runtypelabs/persona": "^4.39.4",
+    "lucide-react": ">=0.400",
+    "react": "^19.0"
+  },
+  "peerDependenciesMeta": {
+    "@inertiajs/react": {
+      "optional": true
+    }
+  }
+}
