@@ -10,6 +10,9 @@ use Coresmart\DetermlyAssistant\Tests\Fixtures\ThingPages;
 
 class ShopPlugin extends AssistantPlugin
 {
+    /** @param  array<string, array{provider: string|null, model?: string|null}>  $chosen */
+    public function __construct(public array $chosen = [], private bool $draws = false) {}
+
     public function key(): string
     {
         return 'shop';
@@ -17,7 +20,7 @@ class ShopPlugin extends AssistantPlugin
 
     public function tools(): array
     {
-        return [CountThings::class, AddThing::class];
+        return [CountThings::class, AddThing::class, ...($this->draws ? [DrawThing::class] : [])];
     }
 
     public function agents(): array
@@ -43,5 +46,10 @@ class ShopPlugin extends AssistantPlugin
     public function routes(): array
     {
         return ['shop.*'];
+    }
+
+    public function chosenModels(): array
+    {
+        return $this->chosen;
     }
 }

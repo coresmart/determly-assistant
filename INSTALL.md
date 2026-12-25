@@ -28,6 +28,8 @@ php artisan vendor:publish --tag=determly-assistant-config
 Set the provider key in `.env` (`OPENROUTER_API_KEY` for the default
 `openrouter` provider in `config/ai.php`). Optional: `AI_ASSISTANT_MODEL`,
 `AI_ASSISTANT_DAILY_TOKEN_LIMIT`, `AI_ASSISTANT_ENABLED=false` (kill switch).
+Images and audio can have a provider and a daily limit of their own: see
+"Models" in the README.
 
 ## 3. Tell it about the app
 

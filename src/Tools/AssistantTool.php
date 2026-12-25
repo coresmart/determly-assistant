@@ -5,7 +5,10 @@ namespace Coresmart\DetermlyAssistant\Tools;
 use Carbon\CarbonImmutable;
 use Coresmart\DetermlyAssistant\Contracts\Host;
 use Coresmart\DetermlyAssistant\Exceptions\Refused;
+use Coresmart\DetermlyAssistant\ModelChoice;
+use Coresmart\DetermlyAssistant\Models;
 use Coresmart\DetermlyAssistant\Scope;
+use Coresmart\DetermlyAssistant\UsageLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Ai\Contracts\Tool;
@@ -78,6 +81,17 @@ abstract class AssistantTool implements Tool
         return null;
     }
 
+    /**
+     * The AI jobs the tool needs besides the chat (Models::READING, IMAGES or
+     * AUDIO). It is only offered where all of them can be done.
+     *
+     * @return list<string>
+     */
+    public function jobs(): array
+    {
+        return [];
+    }
+
     public function handle(Request $request): Stringable|string
     {
         try {
@@ -108,6 +122,30 @@ abstract class AssistantTool implements Tool
     protected function scope(): Scope
     {
         return app(Host::class)->scope() ?? throw new LogicException('The assistant ran a tool outside a scope.');
+    }
+
+    /**
+     * The provider and model for a job. A tool never names one itself.
+     *
+     * @throws Refused When nothing in this app can do it.
+     */
+    protected function model(string $job): ModelChoice
+    {
+        return app(Models::class)->for($job, $this->prefix) ?? throw new Refused(match ($job) {
+            Models::READING => 'Reading with AI is not set up in this app.',
+            Models::IMAGES => 'Making images is not set up in this app.',
+            Models::AUDIO => 'Listening to audio is not set up in this app.',
+            default => 'This is not set up in this app.',
+        });
+    }
+
+    /**
+     * Today's allowances. Use record() after a text model call, and spend()
+     * around making an image or listening to audio.
+     */
+    protected function usage(): UsageLimiter
+    {
+        return app(UsageLimiter::class);
     }
 
     protected function timezone(): string

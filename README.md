@@ -33,7 +33,8 @@ see [LICENSE](LICENSE).
 | Builder | `Assistants` | Picks the agents and tools a user may use and builds the `AssistantAgent`. |
 | Endpoints | `DetermlyAssistant::routes()` | `POST assistant/stream` and `POST assistant/approvals`, inside the app's own route group. |
 | Stream | `Streaming\PersonaStreamProtocol` | Laravel AI stream events as Persona's SSE events, approval cards included. |
-| Limits | `UsageLimiter`, `throttle:determly-assistant` | A daily token budget per scope and a per-user rate limit. |
+| Models | `Models` | The provider and model for each job, so packages never choose one. |
+| Limits | `UsageLimiter`, `throttle:determly-assistant` | Daily allowances per scope for tokens, images and audio, and a per-user rate limit. |
 | Panel | `resources/js` | `AssistantProvider` (or `InertiaAssistantProvider`), `AssistantButton`, `AssistantDock`. |
 | Events | `Events\ChangeApplied` | Fired after an approved change runs. |
 
@@ -98,12 +99,46 @@ $this->assertAssistantPlugin(new MediaPlugin);
         'enabled' => true,
         'agents' => ['dispatcher', 'driver'], // besides its own; ['*'] for all, [] for none
         'except' => [TrashMedia::class],
+        'models' => ['images' => ['provider' => 'openai', 'model' => '...']],
     ],
 ],
 ```
 
 To use your own version of a package's agent, extend it and call
 `$registry->replaceAgent(new MyMediaAgent)`.
+
+### Models
+
+Packages ask for a job, never for a provider:
+
+| Job | For | Used when nothing is set |
+| --- | --- | --- |
+| `chat` | A plugin's agent | The assistant's provider and model |
+| `reading` | Text, documents and images read inside a tool | The assistant's provider and model, then `ai.default` |
+| `images` | Making and editing images | `ai.default_for_images`, then the assistant's provider |
+| `audio` | Turning audio into text | `ai.default_for_transcription`, then the assistant's provider |
+
+The first of these that is set wins:
+
+1. The tenant's choice, when the package has a screen for it
+   (`AssistantPlugin::chosenModels()`; `Models::options()` lists the providers
+   to offer). It is skipped when its provider is no longer set up.
+2. `plugins.{key}.models.{job}` in the app's config.
+3. For `chat`, the agent's own `provider()` and `model()`. For the other jobs,
+   `models.{job}` in the app's config, or `AI_ASSISTANT_READING_PROVIDER`,
+   `AI_ASSISTANT_IMAGE_PROVIDER` and `AI_ASSISTANT_AUDIO_PROVIDER` with their
+   `_MODEL` twins.
+4. The last column of the table.
+
+When the app itself names a provider that can't do the job, the job is off
+until that is fixed. A tool that needs it is not offered.
+
+### Daily limits
+
+Every package counts in one place, per scope and day: `daily_token_limit` for
+tokens, `daily_limits.images` for AI images (`AI_ASSISTANT_DAILY_IMAGES`, 50)
+and `daily_limits.audio` for audio files (`AI_ASSISTANT_DAILY_AUDIO`, 50).
+`0` is no limit.
 
 ### Name conflicts
 
@@ -139,6 +174,36 @@ public function boot(Registry $registry): void
 
 One agent can't have two instruction sections with the same key. Use
 `replaceContext()` to change one.
+
+### A tool that calls a model itself
+
+It asks for the model and counts what it uses:
+
+```php
+class DescribeThing extends AssistantTool
+{
+    public function jobs(): array { return [Models::READING]; } // only offered where this can be done
+
+    protected function run(Request $request): array
+    {
+        $model = $this->model(Models::READING);
+        $response = (new ThingReader)->prompt('...', provider: $model->provider, model: $model->model);
+        $this->usage()->record($this->scope(), $response->usage);
+
+        return ['description' => $response->text];
+    }
+}
+```
+
+Images and audio are counted by piece, and given back when the call fails:
+
+```php
+$image = $this->usage()->spend($this->scope(), UsageLimiter::IMAGES,
+    fn () => Image::of($prompt)->generate($model->provider, $model->model));
+```
+
+In an action, also call `$this->usage()->ensure($this->scope(), UsageLimiter::IMAGES)`
+in `check()`, so nobody approves an image that can't be made.
 
 ### An agent with its own provider
 

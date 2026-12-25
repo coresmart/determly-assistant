@@ -76,6 +76,10 @@ class PluginChecker
                 continue;
             }
 
+            foreach (array_diff($tool->jobs(), Models::JOBS) as $job) {
+                $problems[] = "{$class} needs the AI job \"{$job}\", which doesn't exist. Use one of: ".implode(', ', Models::JOBS).'.';
+            }
+
             // What providers accept as a tool name.
             if (preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $name) !== 1) {
                 $problems[] = "{$class} is named {$name}. Use at most 64 letters, digits, underscores and dashes.";
@@ -123,6 +127,10 @@ class PluginChecker
 
             foreach (array_diff((array) ($options['agents'] ?? []), [Registry::ALL, ...$agents]) as $agent) {
                 $problems[] = "determly-assistant.plugins.{$key}.agents names \"{$agent}\", but no agent has that key.";
+            }
+
+            foreach (array_diff(array_keys((array) ($options['models'] ?? [])), Models::JOBS) as $job) {
+                $problems[] = "determly-assistant.plugins.{$key}.models has \"{$job}\", which is not an AI job. Use one of: ".implode(', ', Models::JOBS).'.';
             }
 
             $tools = ($this->registry->plugins()[$key] ?? null)?->tools();
