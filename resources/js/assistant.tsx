@@ -1,4 +1,4 @@
-import { Sparkles, SquarePen, X } from 'lucide-react';
+import { ChevronDown, Sparkles, SquarePen, X } from 'lucide-react';
 import {
     createContext,
     useCallback,
@@ -118,19 +118,30 @@ export function AssistantButton({ label = 'Assistant' }: { label?: string }) {
     );
 }
 
+const agentKey = (scope: string | null) =>
+    `determly-assistant:${scope ?? 'none'}:agent`;
+
 /**
  * The chat column, docked to the right of the page so maps and tables stay
  * in view (the page narrows). On small screens it covers the page instead.
  * Put it beside the page content, inside a flex row.
+ *
+ * With more than one agent, the header has a picker. Each agent keeps its own
+ * conversation, and the choice is remembered per scope.
  */
 export function AssistantDock() {
     const { open, setOpen, settings } = useContext(AssistantContext);
+    const [chosen, setChosen] = useState<Record<string, string>>({});
 
     if (!open || !settings) {
         return null;
     }
 
-    const agent = settings.props.agents[0];
+    const { agents, scope } = settings.props;
+    const wanted =
+        chosen[scope ?? 'none'] ?? localStorage.getItem(agentKey(scope));
+    // The default agent comes first; a remembered one may no longer be allowed.
+    const agent = agents.find((a) => a.key === wanted) ?? agents[0];
 
     return (
         <aside
@@ -138,9 +149,13 @@ export function AssistantDock() {
             className="fixed inset-0 z-40 flex flex-col bg-background md:sticky md:top-0 md:z-auto md:h-svh md:w-[400px] md:shrink-0 md:border-l"
         >
             <AssistantChat
-                key={`${settings.props.scope}:${agent.key}`}
+                key={`${scope}:${agent.key}`}
                 agent={agent}
                 settings={settings}
+                onAgent={(key) => {
+                    localStorage.setItem(agentKey(scope), key);
+                    setChosen((all) => ({ ...all, [scope ?? 'none']: key }));
+                }}
                 onClose={() => setOpen(false)}
             />
         </aside>
@@ -150,10 +165,12 @@ export function AssistantDock() {
 function AssistantChat({
     agent,
     settings,
+    onAgent,
     onClose,
 }: {
     agent: AssistantAgentProps;
     settings: AssistantSettings;
+    onAgent: (key: string) => void;
     onClose: () => void;
 }) {
     const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -314,11 +331,31 @@ function AssistantChat({
     return (
         <>
             <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b px-4">
-                <div className="flex items-center gap-2 font-medium">
-                    <Sparkles className="size-4 text-primary" />
-                    {agent.name}
+                <div className="flex min-w-0 items-center gap-2 font-medium">
+                    <Sparkles className="size-4 shrink-0 text-primary" />
+                    {settings.props.agents.length > 1 ? (
+                        <div className="relative min-w-0">
+                            <select
+                                aria-label="Choose an assistant"
+                                value={agent.key}
+                                onChange={(event) =>
+                                    onAgent(event.target.value)
+                                }
+                                className="h-8 w-full cursor-pointer appearance-none truncate rounded-md bg-background pr-7 pl-2 font-medium hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                                {settings.props.agents.map((option) => (
+                                    <option key={option.key} value={option.key}>
+                                        {option.name}
+                                    </option>
+                                ))}
+                            </select>
+                            <ChevronDown className="pointer-events-none absolute top-2 right-2 size-4 text-muted-foreground" />
+                        </div>
+                    ) : (
+                        <span className="truncate">{agent.name}</span>
+                    )}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                     <button
                         type="button"
                         className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

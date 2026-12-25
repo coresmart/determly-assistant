@@ -17,6 +17,8 @@ their packages). The agent runs in Laravel on the [Laravel AI SDK](https://larav
 - **Scopes.** Conversations, limits and prompts are kept per scope (a
   workspace, a store), and the package never knows what a scope is.
 - **Chat panel.** A React dock beside the page, so maps and tables stay visible.
+  A user who may use more than one agent picks one at the top; each agent keeps
+  its own conversation.
 
 Install: see [INSTALL.md](INSTALL.md). Source available, all rights reserved:
 see [LICENSE](LICENSE).
