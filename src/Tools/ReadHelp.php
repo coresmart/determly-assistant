@@ -36,19 +36,12 @@ class ReadHelp extends AssistantTool
     protected function run(Request $request): array
     {
         $slug = trim((string) ($request['slug'] ?? ''));
-        $sources = $this->registry->helpSources();
 
         if ($slug === '') {
-            $articles = [];
-
-            foreach ($sources as $source) {
-                array_push($articles, ...$source->articles());
-            }
-
-            return ['articles' => $articles];
+            return ['articles' => $this->registry->articles()];
         }
 
-        foreach ($sources as $source) {
+        foreach ($this->registry->helpSources() as $source) {
             if ($article = $source->find($slug)) {
                 return $article;
             }

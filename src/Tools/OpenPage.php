@@ -26,10 +26,8 @@ class OpenPage extends AssistantTool
     {
         $pages = [];
 
-        foreach ($this->registry->pageResolvers() as $resolver) {
-            foreach ($resolver->pages() as $key => $about) {
-                $pages[] = "{$key}: {$about}";
-            }
+        foreach ($this->registry->pageMap() as $key => $entry) {
+            $pages[] = "{$key}: {$entry['about']}";
         }
 
         return 'Open a page for the user, next to the chat. Use it when the user asks to see or open something, or after a change so they can check it. '
@@ -39,7 +37,7 @@ class OpenPage extends AssistantTool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'page' => $schema->string()->enum($this->keys())->required(),
+            'page' => $schema->string()->enum(array_keys($this->registry->pageMap()))->required(),
             'id' => $schema->string()->description('The record id, for pages that show one record.'),
             'date' => $schema->string()->description('Y-m-d, for pages that show a date. Default today.'),
         ];
@@ -53,35 +51,14 @@ class OpenPage extends AssistantTool
             'date' => $this->date($request),
         ];
 
-        foreach ($this->registry->pageResolvers() as $resolver) {
-            if (! array_key_exists($page, $resolver->pages())) {
-                continue;
-            }
+        $resolver = $this->registry->pageMap()[$page]['resolver'] ?? null;
+        $path = $resolver?->resolve($page, $arguments, $this->scope());
 
-            $path = $resolver->resolve($page, $arguments, $this->scope());
-
-            // Same-site paths only: the browser follows this link.
-            if (is_string($path) && str_starts_with($path, '/') && ! str_starts_with($path, '//')) {
-                return ['opened' => true, 'navigate' => $path];
-            }
-
-            break;
+        // Same-site paths only: the browser follows this link.
+        if (is_string($path) && str_starts_with($path, '/') && ! str_starts_with($path, '//')) {
+            return ['opened' => true, 'navigate' => $path];
         }
 
         return ['error' => 'That page or record wasn\'t found.'];
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function keys(): array
-    {
-        $keys = [];
-
-        foreach ($this->registry->pageResolvers() as $resolver) {
-            array_push($keys, ...array_keys($resolver->pages()));
-        }
-
-        return array_values(array_unique($keys));
     }
 }

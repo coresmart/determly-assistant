@@ -3,6 +3,8 @@ export type AssistantProps = {
     enabled: boolean;
     /** The scope's key; conversations and transcripts are kept per scope. */
     scope: string | null;
+    /** The key of the agent for this page. Default: the first agent. */
+    current?: string | null;
     agents: AssistantAgentProps[];
 };
 

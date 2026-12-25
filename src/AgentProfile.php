@@ -39,7 +39,18 @@ abstract class AgentProfile
     }
 
     /**
-     * Model id at the provider, or null for config('determly-assistant.model').
+     * The provider this agent runs on, a name from config/ai.php, or null for
+     * config('determly-assistant.provider'). It can be a server of your own
+     * with the openai-compatible driver.
+     */
+    public function provider(): ?string
+    {
+        return null;
+    }
+
+    /**
+     * Model id at the provider. Null uses config('determly-assistant.model'),
+     * or the provider's default when this agent has its own provider.
      */
     public function model(): ?string
     {

@@ -33,9 +33,10 @@ final class DetermlyAssistant
 
     /**
      * What the chat panel needs, for the current user in the current scope:
-     * share it as the `assistant` page prop.
+     * share it as the `assistant` page prop. `current` is the agent for the
+     * page: a plugin's own on its pages, the default agent elsewhere.
      *
-     * @return array{enabled: bool, scope: string|null, agents: list<array{key: string, name: string, panel: array<string, mixed>, tools: array<string, string>, changes: list<string>}>}
+     * @return array{enabled: bool, scope: string|null, current: string|null, agents: list<array{key: string, name: string, panel: array<string, mixed>, tools: array<string, string>, changes: list<string>}>}
      */
     public static function props(?Authenticatable $user): array
     {
@@ -43,7 +44,7 @@ final class DetermlyAssistant
         $scope = app(Host::class)->scope();
 
         if ($user === null || $scope === null || ! $assistants->enabled()) {
-            return ['enabled' => false, 'scope' => null, 'agents' => []];
+            return ['enabled' => false, 'scope' => null, 'current' => null, 'agents' => []];
         }
 
         $agents = array_map(function (AgentProfile $agent) use ($assistants, $scope, $user) {
@@ -68,6 +69,14 @@ final class DetermlyAssistant
             ];
         }, $assistants->available($user, $scope));
 
-        return ['enabled' => $agents !== [], 'scope' => $scope->key, 'agents' => $agents];
+        $keys = array_column($agents, 'key');
+        $page = app(Registry::class)->agentForPage(request());
+
+        return [
+            'enabled' => $agents !== [],
+            'scope' => $scope->key,
+            'current' => in_array($page, $keys, true) ? $page : $keys[0] ?? null,
+            'agents' => $agents,
+        ];
     }
 }

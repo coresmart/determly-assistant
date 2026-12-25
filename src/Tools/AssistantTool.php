@@ -4,6 +4,7 @@ namespace Coresmart\DetermlyAssistant\Tools;
 
 use Carbon\CarbonImmutable;
 use Coresmart\DetermlyAssistant\Contracts\Host;
+use Coresmart\DetermlyAssistant\Exceptions\Refused;
 use Coresmart\DetermlyAssistant\Scope;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -21,15 +22,15 @@ use Throwable;
  * contact details and anything else the assistant doesn't need.
  *
  * Errors never reach the model as stack traces or SQL: validation errors come
- * back as "Not done: ..." so it can fix the call, anything else is reported
- * and becomes a plain message.
+ * back as "Not done: ..." so it can fix the call, and so does the message of a
+ * Refused exception. Anything else is reported and becomes a plain message.
  */
 abstract class AssistantTool implements Tool
 {
     /**
-     * Set by a package's tools to keep names apart: "messaging" turns
-     * NoticeLog into "messaging__notice_log". The host app's own tools leave
-     * it null.
+     * Keeps names apart: "messaging" turns NoticeLog into
+     * "messaging__notice_log". An AssistantPlugin sets it on its tools; the
+     * host app's own tools leave it null.
      */
     protected ?string $prefix = null;
 
@@ -46,6 +47,18 @@ abstract class AssistantTool implements Tool
         $name = Str::snake(class_basename($this));
 
         return $this->prefix ? "{$this->prefix}__{$name}" : $name;
+    }
+
+    /**
+     * Called for a plugin's tools, with the plugin's key.
+     *
+     * @internal
+     */
+    public function prefixWith(string $prefix): static
+    {
+        $this->prefix = $prefix;
+
+        return $this;
     }
 
     /**
@@ -72,10 +85,24 @@ abstract class AssistantTool implements Tool
         } catch (ValidationException $e) {
             return $this->json(['error' => 'Not done: '.implode(' ', $e->validator->errors()->all())]);
         } catch (Throwable $e) {
+            if (($reason = $this->refusal($e)) !== null) {
+                return $this->json(['error' => "Not done: {$reason}"]);
+            }
+
             report($e);
 
             return $this->json(['error' => 'This lookup failed. Tell the user it could not be checked right now.']);
         }
+    }
+
+    /**
+     * What to tell the model when a call is refused, or null when the
+     * exception is a failure to report. Override it to pass on the messages
+     * of a package's own exceptions.
+     */
+    protected function refusal(Throwable $e): ?string
+    {
+        return $e instanceof Refused ? $e->getMessage() : null;
     }
 
     protected function scope(): Scope

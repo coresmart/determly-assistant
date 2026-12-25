@@ -53,7 +53,9 @@ class AssistantHost implements Host
 $this->app->bind(Host::class, AssistantHost::class);
 ```
 
-Register an agent and its tools in `boot()` (see the README).
+Register an agent and its tools in `boot()` (see the README). Packages in the
+app register themselves; `php artisan assistant:check` lists them and fails on
+name conflicts, so run it in CI.
 
 ## 4. Routes and the page prop
 
