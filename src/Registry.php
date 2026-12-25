@@ -190,6 +190,16 @@ class Registry
     }
 
     /**
+     * The key of the plugin an agent belongs to, or null for the app's own.
+     */
+    public function pluginOf(string $agent): ?string
+    {
+        $plugin = explode('.', $agent, 2)[0];
+
+        return isset($this->plugins()[$plugin]) ? $plugin : null;
+    }
+
+    /**
      * The app's agents, then the plugins'.
      *
      * @return array<string, AgentProfile>

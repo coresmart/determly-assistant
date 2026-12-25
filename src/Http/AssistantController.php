@@ -140,10 +140,10 @@ class AssistantController extends Controller
 
     private function respond(Request $request, AssistantAgent $agent, string|Decisions $prompt): Response
     {
-        [$provider, $model] = $this->assistants->modelFor($agent->profile);
+        $choice = $this->assistants->modelFor($agent->profile);
 
         return $agent
-            ->stream($prompt, provider: $provider, model: $model)
+            ->stream($prompt, provider: $choice?->provider, model: $choice?->model)
             ->usingProtocol(new PersonaStreamProtocol(
                 fn (TextUsage $usage) => $this->limiter->record($agent->scope, $usage),
                 array_map(fn (AssistantTool $tool) => $tool->name(), $agent->changeTools()),

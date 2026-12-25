@@ -92,4 +92,16 @@ abstract class AssistantPlugin
     {
         return [];
     }
+
+    /**
+     * The models the current tenant chose for this package, when it has a
+     * settings screen for that. They win over the app's config. Use
+     * Models::options() to list the providers to choose from.
+     *
+     * @return array<string, array{provider: string|null, model?: string|null}> By job: chat, reading, images or audio.
+     */
+    public function chosenModels(): array
+    {
+        return [];
+    }
 }

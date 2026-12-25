@@ -45,6 +45,55 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Models for other jobs
+    |--------------------------------------------------------------------------
+    |
+    | Tools ask for a job, never for a provider. provider is a name from
+    | config/ai.php; name the model's provider when you name a model.
+    |
+    | reading  Text, documents and images read inside a tool. Empty: the
+    |          assistant's provider and model above, then ai.default.
+    | images   Making and editing images. Empty: ai.default_for_images, then
+    |          the assistant's provider.
+    | audio    Turning audio into text. Empty: ai.default_for_transcription,
+    |          then the assistant's provider.
+    |
+    | A tool that needs a job nothing here can do is not offered.
+    |
+    */
+
+    'models' => [
+        'reading' => [
+            'provider' => env('AI_ASSISTANT_READING_PROVIDER'),
+            'model' => env('AI_ASSISTANT_READING_MODEL'),
+        ],
+        'images' => [
+            'provider' => env('AI_ASSISTANT_IMAGE_PROVIDER'),
+            'model' => env('AI_ASSISTANT_IMAGE_MODEL'),
+        ],
+        'audio' => [
+            'provider' => env('AI_ASSISTANT_AUDIO_PROVIDER'),
+            'model' => env('AI_ASSISTANT_AUDIO_MODEL'),
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Daily limits
+    |--------------------------------------------------------------------------
+    |
+    | Per scope, for every package together, on top of daily_token_limit.
+    | images counts AI images, audio counts audio files. 0 = no limit.
+    |
+    */
+
+    'daily_limits' => [
+        'images' => (int) env('AI_ASSISTANT_DAILY_IMAGES', 50),
+        'audio' => (int) env('AI_ASSISTANT_DAILY_AUDIO', 50),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Plugins
     |--------------------------------------------------------------------------
     |
@@ -57,6 +106,10 @@ return [
     |                                        // its own. Leave out for the default
     |                                        // agent, ['*'] for all, [] for none.
     |     'except'  => [TrashMedia::class],  // tools to leave out
+    |     'models'  => [                     // instead of the models below;
+    |         'chat'   => ['model' => '...'],                       // its agent
+    |         'images' => ['provider' => 'openai', 'model' => '...'],
+    |     ],
     | ],
     |
     */

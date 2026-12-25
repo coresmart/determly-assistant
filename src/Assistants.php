@@ -21,6 +21,7 @@ class Assistants
         private Registry $registry,
         private Container $container,
         private Gate $gate,
+        private Models $models,
     ) {}
 
     /**
@@ -34,31 +35,46 @@ class Assistants
             return false;
         }
 
-        return $this->providerReady((string) config('determly-assistant.provider'))
+        return $this->models->ready((string) config('determly-assistant.provider'))
             || collect($this->registry->agents())->contains(fn (AgentProfile $agent) => $this->ready($agent));
     }
 
     /**
-     * Whether the agent's provider, its own or the app's, is set up.
+     * Whether the provider the agent runs on is set up.
      */
     public function ready(AgentProfile $agent): bool
     {
-        return $this->providerReady((string) ($agent->provider() ?? config('determly-assistant.provider')));
+        return $this->modelFor($agent) !== null;
     }
 
     /**
-     * The provider and model an agent runs on. The app's model belongs to the
-     * app's provider, so an agent at another one doesn't get it.
-     *
-     * @return array{0: string, 1: string|null}
+     * What an agent runs on. For a plugin's agent the tenant's choice and the
+     * app's config for that plugin come before what its profile says. Null
+     * when the provider isn't set up.
      */
-    public function modelFor(AgentProfile $agent): array
+    public function modelFor(AgentProfile $agent): ?ModelChoice
     {
-        $default = (string) config('determly-assistant.provider');
-        $provider = $agent->provider() ?? $default;
-        $model = $agent->model() ?? ($provider === $default ? config('determly-assistant.model') : null);
+        $plugin = $this->registry->pluginOf($agent->key());
 
-        return [$provider, $model ?: null];
+        if ($plugin !== null) {
+            if ($chosen = $this->models->chosen(Models::CHAT, $plugin)) {
+                return $chosen;
+            }
+
+            if ($this->models->isConfigured(Models::CHAT, $plugin)) {
+                return $this->models->default(Models::CHAT, $plugin);
+            }
+        }
+
+        // The app's model belongs to the app's provider, so an agent at
+        // another one doesn't get it.
+        if ($agent->provider() !== null && $agent->provider() !== config('determly-assistant.provider')) {
+            return $this->models->ready($agent->provider()) ? new ModelChoice($agent->provider(), $agent->model()) : null;
+        }
+
+        $default = $this->models->default(Models::CHAT);
+
+        return $default === null || $agent->model() === null ? $default : new ModelChoice($default->provider, $agent->model());
     }
 
     /**
@@ -152,22 +168,26 @@ class Assistants
 
         return array_values(array_filter(
             $tools,
-            fn (AssistantTool $tool) => $user === null || $this->allows($user, $tool->ability(), $scope),
+            fn (AssistantTool $tool) => $user === null || ($this->allows($user, $tool->ability(), $scope) && $this->canWork($tool, $owners[$tool::class] ?? null)),
         ));
+    }
+
+    /**
+     * A tool that needs an AI job nothing here can do is not offered.
+     */
+    private function canWork(AssistantTool $tool, ?string $plugin): bool
+    {
+        foreach ($tool->jobs() as $job) {
+            if ($this->models->for($job, $plugin) === null) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function allows(Authenticatable $user, ?string $ability, Scope $scope): bool
     {
         return $ability === null || $this->gate->forUser($user)->allows($ability, [$scope]);
-    }
-
-    private function providerReady(string $provider): bool
-    {
-        $config = config("ai.providers.{$provider}");
-
-        // Bedrock can sign in with an AWS role; the other two are often
-        // servers of your own that need no key.
-        return is_array($config) && (filled($config['key'] ?? null)
-            || in_array($config['driver'] ?? null, ['bedrock', 'ollama', 'openai-compatible'], true));
     }
 }
