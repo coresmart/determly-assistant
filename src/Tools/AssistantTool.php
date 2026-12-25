@@ -131,7 +131,12 @@ abstract class AssistantTool implements Tool
      */
     protected function model(string $job): ModelChoice
     {
-        return app(Models::class)->for($job, $this->prefix) ?? throw new Refused('This is not set up in this app.');
+        return app(Models::class)->for($job, $this->prefix) ?? throw new Refused(match ($job) {
+            Models::READING => 'Reading with AI is not set up in this app.',
+            Models::IMAGES => 'Making images is not set up in this app.',
+            Models::AUDIO => 'Listening to audio is not set up in this app.',
+            default => 'This is not set up in this app.',
+        });
     }
 
     /**

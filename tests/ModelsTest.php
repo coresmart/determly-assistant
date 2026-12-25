@@ -126,7 +126,7 @@ class ModelsTest extends TestCase
 
         config(['determly-assistant.plugins.shop.models.images.provider' => 'missing']);
         $this->assertNotContains('shop__draw_thing', $names());
-        $this->assertSame('Not done: This is not set up in this app.', $this->draw()['error']);
+        $this->assertSame('Not done: Making images is not set up in this app.', $this->draw()['error']);
     }
 
     public function test_images_are_counted_per_scope_and_failures_are_given_back(): void
