@@ -230,6 +230,9 @@ function AssistantChat({
                     copy: {
                         inputPlaceholder: panel.placeholder ?? 'Ask a question…',
                     },
+                    // A bar that appears on press narrows the chat, moves the
+                    // Approve button and loses the click.
+                    features: { scrollBehavior: { scrollbar: 'auto' } },
                     storageAdapter: createLocalStorageAdapter(transcriptKey),
                     postprocessMessage: ({ text, streaming }) =>
                         markdownPostprocessor(
