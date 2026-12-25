@@ -25,8 +25,15 @@ type AssistantState = {
     available: boolean;
     open: boolean;
     setOpen: (open: boolean) => void;
+    /** The agent in the panel. */
+    agent: AssistantAgentProps | null;
+    selectAgent: (key: string) => void;
     settings: AssistantSettings | null;
+    activity: Activity;
 };
+
+/** What the chat is doing, so a page change doesn't cut off an answer. */
+type Activity = { answering: boolean; openedPage: boolean };
 
 type AssistantSettings = {
     props: AssistantProps;
@@ -40,12 +47,19 @@ const AssistantContext = createContext<AssistantState>({
     available: false,
     open: false,
     setOpen: () => {},
+    agent: null,
+    selectAgent: () => {},
     settings: null,
+    activity: { answering: false, openedPage: false },
 });
 
 /**
  * Holds whether the chat column is open. Put it in the app's persistent
  * layout so the chat stays open (and keeps streaming) across page visits.
+ *
+ * The panel shows the page's own agent (`props.current`), or the one the
+ * user picked until they reach a page with another agent. An agent that is
+ * answering, or that opened the page itself, stays.
  *
  * Framework-agnostic: the app passes the `assistant` prop, the two endpoint
  * URLs, the current page name, and how to navigate and reload. Inertia apps
@@ -71,14 +85,55 @@ export function AssistantProvider({
         localStorage.setItem(OPEN_KEY, value ? '1' : '0');
     }, []);
 
+    const activity = useRef<Activity>({ answering: false, openedPage: false });
+    const current = props?.current ?? props?.agents[0]?.key ?? null;
+    const lastCurrent = useRef(current);
+    const [selected, selectAgent] = useState(current);
+
+    // `props` is new on every page visit.
+    useEffect(() => {
+        const { answering, openedPage } = activity.current;
+        activity.current.openedPage = false;
+
+        if (current === lastCurrent.current) {
+            return;
+        }
+
+        lastCurrent.current = current;
+
+        if (!answering && !openedPage) {
+            selectAgent(current);
+        }
+    }, [props, current]);
+
+    const agent = useStable(
+        props?.agents.find(({ key }) => key === selected) ??
+            props?.agents.find(({ key }) => key === current) ??
+            props?.agents[0] ??
+            null,
+    );
+
     const value = useMemo(
         () => ({
             available,
             open: available && open,
             setOpen,
+            agent,
+            selectAgent,
             settings: { props, urls, page, onNavigate, onChanged },
+            activity: activity.current,
         }),
-        [available, open, setOpen, props, urls, page, onNavigate, onChanged],
+        [
+            available,
+            open,
+            setOpen,
+            agent,
+            props,
+            urls,
+            page,
+            onNavigate,
+            onChanged,
+        ],
     );
 
     return (
@@ -88,13 +143,29 @@ export function AssistantProvider({
     );
 }
 
+/**
+ * The panel's state, for buttons of your own. `selectAgent('media')` shows
+ * that agent, if this user may use it.
+ */
 export function useAssistant(): Pick<
     AssistantState,
-    'available' | 'open' | 'setOpen'
+    'available' | 'open' | 'setOpen' | 'agent' | 'selectAgent'
 > {
-    const { available, open, setOpen } = useContext(AssistantContext);
+    const { available, open, setOpen, agent, selectAgent } =
+        useContext(AssistantContext);
 
-    return { available, open, setOpen };
+    return { available, open, setOpen, agent, selectAgent };
+}
+
+/**
+ * The same object for as long as its content is the same. Page props are
+ * parsed again on every visit, and a new agent object restarts the chat.
+ */
+function useStable<T>(value: T): T {
+    const json = JSON.stringify(value);
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return useMemo(() => value, [json]);
 }
 
 /** Header button that opens and closes the chat column. */
@@ -124,13 +195,12 @@ export function AssistantButton({ label = 'Assistant' }: { label?: string }) {
  * Put it beside the page content, inside a flex row.
  */
 export function AssistantDock() {
-    const { open, setOpen, settings } = useContext(AssistantContext);
+    const { open, setOpen, agent, selectAgent, settings, activity } =
+        useContext(AssistantContext);
 
-    if (!open || !settings) {
+    if (!open || !settings || !agent) {
         return null;
     }
-
-    const agent = settings.props.agents[0];
 
     return (
         <aside
@@ -141,6 +211,8 @@ export function AssistantDock() {
                 key={`${settings.props.scope}:${agent.key}`}
                 agent={agent}
                 settings={settings}
+                activity={activity}
+                onSelect={selectAgent}
                 onClose={() => setOpen(false)}
             />
         </aside>
@@ -150,10 +222,14 @@ export function AssistantDock() {
 function AssistantChat({
     agent,
     settings,
+    activity,
+    onSelect,
     onClose,
 }: {
     agent: AssistantAgentProps;
     settings: AssistantSettings;
+    activity: Activity;
+    onSelect: (key: string) => void;
     onClose: () => void;
 }) {
     const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -177,6 +253,33 @@ function AssistantChat({
         }
 
         let cancelled = false;
+
+        const ask = (
+            url: string,
+            body: unknown,
+            signal?: AbortSignal | null,
+        ) => {
+            activity.answering = true;
+            signal?.addEventListener('abort', () => {
+                activity.answering = false;
+            });
+
+            return post(url, body, signal).then(
+                (response) => {
+                    // Errors come back as a stream too; 409 doesn't.
+                    if (!response.ok) {
+                        activity.answering = false;
+                    }
+
+                    return response;
+                },
+                (error) => {
+                    activity.answering = false;
+
+                    throw error;
+                },
+            );
+        };
 
         // Loaded on first open, so pages that never open the chat don't pay for it.
         void Promise.all([
@@ -211,7 +314,8 @@ function AssistantChat({
                         starters: { items: panel.starters ?? [] },
                     },
                     copy: {
-                        inputPlaceholder: panel.placeholder ?? 'Ask a question…',
+                        inputPlaceholder:
+                            panel.placeholder ?? 'Ask a question…',
                     },
                     storageAdapter: createLocalStorageAdapter(transcriptKey),
                     postprocessMessage: ({ text, streaming }) =>
@@ -230,7 +334,7 @@ function AssistantChat({
                             localStorage.removeItem(conversationKey);
                         }
 
-                        return post(
+                        return ask(
                             target,
                             {
                                 message: lastUserText(messages),
@@ -255,7 +359,7 @@ function AssistantChat({
                         detailsDisplay: 'collapsed',
                         formatDescription: ({ description }) => description,
                         onDecision: ({ approvalId }, decision) =>
-                            post(decide, {
+                            ask(decide, {
                                 conversation_id:
                                     localStorage.getItem(conversationKey),
                                 approval_id: approvalId,
@@ -276,6 +380,10 @@ function AssistantChat({
                             localStorage.setItem(conversationKey, id);
                         }
 
+                        if (type === 'execution_complete') {
+                            activity.answering = false;
+                        }
+
                         if (type !== 'tool_complete') {
                             return;
                         }
@@ -292,6 +400,7 @@ function AssistantChat({
                             target?.startsWith('/') &&
                             !target.startsWith('//')
                         ) {
+                            activity.openedPage = true;
                             latest.current.onNavigate(target);
                         } else if (
                             agent.changes.includes(tool.toolName ?? '') &&
@@ -306,19 +415,48 @@ function AssistantChat({
 
         return () => {
             cancelled = true;
+            activity.answering = false;
             controller.current?.destroy();
             controller.current = null;
         };
-    }, [host, stream, decide, conversationKey, transcriptKey, agent, panel]);
+    }, [
+        host,
+        stream,
+        decide,
+        conversationKey,
+        transcriptKey,
+        agent,
+        panel,
+        activity,
+    ]);
 
     return (
         <>
             <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b px-4">
-                <div className="flex items-center gap-2 font-medium">
-                    <Sparkles className="size-4 text-primary" />
-                    {agent.name}
+                <div className="flex min-w-0 items-center gap-2 font-medium">
+                    <Sparkles className="size-4 shrink-0 text-primary" />
+                    {settings.props.agents.length > 1 ? (
+                        <select
+                            aria-label="Assistant"
+                            className="min-w-0 truncate rounded-md bg-transparent py-1 pr-1 text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            value={agent.key}
+                            onChange={(event) => onSelect(event.target.value)}
+                        >
+                            {settings.props.agents.map(({ key, name }) => (
+                                <option
+                                    key={key}
+                                    value={key}
+                                    className="bg-background text-foreground"
+                                >
+                                    {name}
+                                </option>
+                            ))}
+                        </select>
+                    ) : (
+                        <span className="truncate">{agent.name}</span>
+                    )}
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                     <button
                         type="button"
                         className="inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

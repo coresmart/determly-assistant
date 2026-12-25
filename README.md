@@ -10,8 +10,9 @@ their packages). The agent runs in Laravel on the [Laravel AI SDK](https://larav
 - **Changes need approval.** A tool that changes data shows the user an
   approval card and only runs once they approve. Invalid calls are never put
   to the user.
-- **One registry.** The app and every package plug in tools, instruction
-  sections, pages and help articles the same way.
+- **One plugin per package.** A package hands over its tools, agent,
+  instructions, pages and help in one class, under one key. Names can't clash,
+  and the app decides what each package may do.
 - **Permissions are Gate abilities.** A user never gets an agent or tool they
   may not use, so the model never sees it.
 - **Scopes.** Conversations, limits and prompts are kept per scope (a
@@ -26,8 +27,9 @@ see [LICENSE](LICENSE).
 | Part | Where | What it does |
 | --- | --- | --- |
 | Host | `Contracts\Host` (the app implements it) | The current `Scope`, and who owns a conversation for a user in it. |
-| Registry | `Registry` | Agents, tools, instruction sections, pages, help sources. |
-| Agents | `AgentProfile` (the app extends it) | Key, name, instructions, ability, model, panel text. |
+| Registry | `Registry` | Plugins, agents, tools, instruction sections, pages, help sources, and the conflicts between them. |
+| Plugins | `AssistantPlugin` (a package extends it) | Everything one package offers, under one key. |
+| Agents | `AgentProfile` (the app or a package extends it) | Key, name, instructions, ability, provider, model, panel text. |
 | Builder | `Assistants` | Picks the agents and tools a user may use and builds the `AssistantAgent`. |
 | Endpoints | `DetermlyAssistant::routes()` | `POST assistant/stream` and `POST assistant/approvals`, inside the app's own route group. |
 | Stream | `Streaming\PersonaStreamProtocol` | Laravel AI stream events as Persona's SSE events, approval cards included. |
@@ -35,7 +37,86 @@ see [LICENSE](LICENSE).
 | Panel | `resources/js` | `AssistantProvider` (or `InertiaAssistantProvider`), `AssistantButton`, `AssistantDock`. |
 | Events | `Events\ChangeApplied` | Fired after an approved change runs. |
 
-## Plugging in
+## Plugging in a package
+
+A package declares everything in one class. It only `suggest`s this package in
+its composer.json, and registers when it is installed:
+
+```php
+class MediaPlugin extends AssistantPlugin
+{
+    public function key(): string { return 'media'; }
+
+    public function tools(): array { return [FindMedia::class, TrashMedia::class]; }
+
+    // Everything below is optional.
+    public function agents(): array { return [new MediaAgent]; }
+
+    public function instructions(Scope $scope): ?string { return 'Find a file before changing it.'; }
+
+    public function pages(): array { return [new LibraryPages]; }
+
+    public function help(): array { return [new MediaHelp]; }
+
+    public function routes(): array { return ['determly-media.*']; } // where MediaAgent answers
+}
+
+// The package's service provider, boot():
+if (class_exists(\Coresmart\DetermlyAssistant\Registry::class)) {
+    $this->app->make(\Coresmart\DetermlyAssistant\Registry::class)->plugin(new MediaPlugin);
+}
+```
+
+The rules:
+
+| Subject | Rule |
+| --- | --- |
+| Key | One per package: lowercase letters, digits and single underscores, at most 20 characters. |
+| Names | Tools become `media__find_media`, pages `media.library`, help articles `media.uploading`. The package writes them without the key. |
+| Agents | Their keys are `media`, or start with `media.`. The first one is the main one. |
+| Who gets the tools | The package's own agents and the app's default agent. |
+| Instructions | Go to the same agents, when the user gets at least one of the tools. |
+| Pages | On the package's `routes()` the panel shows its main agent, elsewhere the default one. An agent that is answering, or that opened the page, stays. |
+| Default agent | A package's agent is never the default unless the app's config names it. |
+
+Test it in the package:
+
+```php
+use Coresmart\DetermlyAssistant\Testing\ChecksAssistantPlugins;
+
+$this->assertAssistantPlugin(new MediaPlugin);
+```
+
+### The app has the last word
+
+```php
+// config/determly-assistant.php
+'default_agent' => 'dispatcher',
+
+'plugins' => [
+    'media' => [
+        'enabled' => true,
+        'agents' => ['dispatcher', 'driver'], // besides its own; ['*'] for all, [] for none
+        'except' => [TrashMedia::class],
+    ],
+],
+```
+
+To use your own version of a package's agent, extend it and call
+`$registry->replaceAgent(new MyMediaAgent)`.
+
+### Name conflicts
+
+Two registrations of one name are never settled silently. In the `local` and
+`testing` environments a `RegistrationConflict` names both classes. In
+production the first one stays, the problem is reported at most once an hour,
+and the page still loads (`AI_ASSISTANT_STRICT` changes this).
+
+Run `php artisan assistant:check` in CI. It lists the agents and plugins, and
+fails on a conflict, a tool that can't be built, or a name in the config that
+matches nothing.
+
+## Plugging in the app
 
 ```php
 use Coresmart\DetermlyAssistant\Registry;
@@ -56,23 +137,30 @@ public function boot(Registry $registry): void
 }
 ```
 
-A package's tools set a prefix so they never clash with the app's:
+One agent can't have two instruction sections with the same key. Use
+`replaceContext()` to change one.
+
+### An agent with its own provider
+
+An agent runs on the app's provider and model unless its profile says
+otherwise. The provider is a name from `config/ai.php`, which can be a server
+of your own (`'driver' => 'openai-compatible'` with a `url`):
 
 ```php
-class NoticeLog extends AssistantTool
-{
-    protected ?string $prefix = 'messaging'; // the model sees messaging__notice_log
-}
+public function provider(): ?string { return 'local'; }
+public function model(): ?string { return 'my-model'; }
 ```
 
-A package that offers tools only `suggest`s this one, and registers when it
-is installed:
+An agent whose provider isn't set up is not offered.
 
-```php
-// The package's service provider, boot():
-if (class_exists(\Coresmart\DetermlyAssistant\Registry::class)) {
-    app(\Coresmart\DetermlyAssistant\Registry::class)->tool(Registry::ALL, NoticeLog::class);
-}
+### More than one agent
+
+When a user may use several agents, the panel's header lets them switch, and
+each agent keeps its own conversation. A button of your own can open one:
+
+```tsx
+const { selectAgent, setOpen } = useAssistant();
+// selectAgent('media'); setOpen(true);
 ```
 
 ### Tools
@@ -91,12 +179,16 @@ class AddThing extends AssistantAction              // changes, after approval
 {
     protected function rules(): array { return [...]; }
     protected function summary(array $data): string { return "Add {$data['name']}."; }
+    protected function check(array $data): void { /* optional: throw new Refused('The shelf is full.') */ }
     protected function perform(array $data): array { /* same code as the screen */ return ['done' => true]; }
 }
 ```
 
-Errors are safe: validation errors go back to the model as "Not done: ...",
-anything else is reported and the model only gets a plain message.
+Errors are safe: validation errors and the message of a `Refused` exception go
+back to the model as "Not done: ...". Anything else is reported and the model
+only gets a plain message. `check()` runs before the user is asked and again
+before the change; a call it turned down without asking never runs. To pass on
+the messages of your package's own exceptions, override `refusal()`.
 
 ## Testing
 

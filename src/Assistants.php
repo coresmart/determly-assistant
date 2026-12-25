@@ -2,13 +2,13 @@
 
 namespace Coresmart\DetermlyAssistant;
 
+use Coresmart\DetermlyAssistant\Exceptions\RegistrationConflict;
 use Coresmart\DetermlyAssistant\Tools\AssistantTool;
 use Coresmart\DetermlyAssistant\Tools\OpenPage;
 use Coresmart\DetermlyAssistant\Tools\ReadHelp;
 use Illuminate\Contracts\Auth\Access\Gate;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Container\Container;
-use LogicException;
 
 /**
  * Builds agents from the registry for one user in one scope: only the agents
@@ -24,17 +24,41 @@ class Assistants
     ) {}
 
     /**
-     * Whether the assistant is switched on and its provider has a key.
-     * Without a key the chat button stays hidden instead of failing on the
-     * first question.
+     * Whether the assistant is switched on and some agent has a provider that
+     * is set up. Without one the chat button stays hidden instead of failing
+     * on the first question.
      */
     public function enabled(): bool
     {
-        $provider = (string) config('determly-assistant.provider');
+        if (! config('determly-assistant.enabled')) {
+            return false;
+        }
 
-        return (bool) config('determly-assistant.enabled')
-            && $provider !== ''
-            && filled(config("ai.providers.{$provider}.key"));
+        return $this->providerReady((string) config('determly-assistant.provider'))
+            || collect($this->registry->agents())->contains(fn (AgentProfile $agent) => $this->ready($agent));
+    }
+
+    /**
+     * Whether the agent's provider, its own or the app's, is set up.
+     */
+    public function ready(AgentProfile $agent): bool
+    {
+        return $this->providerReady((string) ($agent->provider() ?? config('determly-assistant.provider')));
+    }
+
+    /**
+     * The provider and model an agent runs on. The app's model belongs to the
+     * app's provider, so an agent at another one doesn't get it.
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    public function modelFor(AgentProfile $agent): array
+    {
+        $default = (string) config('determly-assistant.provider');
+        $provider = $agent->provider() ?? $default;
+        $model = $agent->model() ?? ($provider === $default ? config('determly-assistant.model') : null);
+
+        return [$provider, $model ?: null];
     }
 
     /**
@@ -46,10 +70,10 @@ class Assistants
     {
         $agents = array_values(array_filter(
             $this->registry->agents(),
-            fn (AgentProfile $agent) => $this->allows($user, $agent->ability(), $scope),
+            fn (AgentProfile $agent) => $this->ready($agent) && $this->allows($user, $agent->ability(), $scope),
         ));
 
-        $default = $this->defaultKey();
+        $default = $this->registry->defaultAgent();
 
         usort($agents, fn (AgentProfile $a, AgentProfile $b) => ($b->key() === $default) <=> ($a->key() === $default));
 
@@ -61,18 +85,20 @@ class Assistants
      */
     public function resolve(?string $key, Authenticatable $user, Scope $scope): ?AgentProfile
     {
-        $agent = $this->registry->find($key ?? $this->defaultKey() ?? '');
+        $agent = $this->registry->find($key ?? $this->registry->defaultAgent() ?? '');
 
-        return $agent !== null && $this->allows($user, $agent->ability(), $scope) ? $agent : null;
+        return $agent !== null && $this->ready($agent) && $this->allows($user, $agent->ability(), $scope) ? $agent : null;
     }
 
     public function make(AgentProfile $agent, Scope $scope, Authenticatable $user, ?string $page = null): AssistantAgent
     {
+        $tools = $this->tools($agent, $scope, $user);
+
         return new AssistantAgent(
             $agent,
             $scope,
-            $this->tools($agent, $scope, $user),
-            $this->registry->contextFor($agent->key(), $scope),
+            $tools,
+            $this->registry->contextFor($agent->key(), $scope, array_map(fn (AssistantTool $tool) => $tool::class, $tools)),
             $page,
         );
     }
@@ -82,7 +108,7 @@ class Assistants
      *
      * @return list<AssistantTool>
      *
-     * @throws LogicException When two tools share a name.
+     * @throws RegistrationConflict When two tools share a name, in local and test runs.
      */
     public function tools(AgentProfile $agent, Scope $scope, ?Authenticatable $user = null): array
     {
@@ -96,15 +122,29 @@ class Assistants
             $classes[] = ReadHelp::class;
         }
 
+        $owners = $this->registry->toolOwners();
         $tools = [];
 
         foreach (array_unique($classes) as $class) {
             /** @var AssistantTool $tool */
             $tool = $this->container->make($class);
+
+            if (isset($owners[$class])) {
+                $tool->prefixWith($owners[$class]);
+
+                if (! str_starts_with($tool->name(), "{$owners[$class]}__")) {
+                    $this->registry->conflict("{$class} is named {$tool->name()}. A tool of the \"{$owners[$class]}\" plugin must start with {$owners[$class]}__.");
+
+                    continue;
+                }
+            }
+
             $name = $tool->name();
 
             if (isset($tools[$name])) {
-                throw new LogicException("Two assistant tools for the {$agent->key()} agent are named {$name}: ".$tools[$name]::class." and {$class}. Give a package's tools a \$prefix.");
+                $this->registry->conflict("Two assistant tools for the {$agent->key()} agent are named {$name}: ".$tools[$name]::class." and {$class}. Give a package's tools a \$prefix, or register them in an AssistantPlugin.");
+
+                continue;
             }
 
             $tools[$name] = $tool;
@@ -121,12 +161,13 @@ class Assistants
         return $ability === null || $this->gate->forUser($user)->allows($ability, [$scope]);
     }
 
-    private function defaultKey(): ?string
+    private function providerReady(string $provider): bool
     {
-        $configured = config('determly-assistant.default_agent');
+        $config = config("ai.providers.{$provider}");
 
-        return is_string($configured) && $configured !== ''
-            ? $configured
-            : (array_key_first($this->registry->agents()));
+        // Bedrock can sign in with an AWS role; the other two are often
+        // servers of your own that need no key.
+        return is_array($config) && (filled($config['key'] ?? null)
+            || in_array($config['driver'] ?? null, ['bedrock', 'ollama', 'openai-compatible'], true));
     }
 }

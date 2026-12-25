@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { AssistantProvider } from './assistant';
 import type { AssistantProps, AssistantUrls } from './types';
 
+const NONE: AssistantProps = { enabled: false, scope: null, agents: [] };
+
 /**
  * AssistantProvider for Inertia apps: reads the shared `assistant` prop,
  * sends the Inertia page component as the page name, follows open_page with
@@ -17,11 +19,8 @@ export function InertiaAssistantProvider({
     children: ReactNode;
 }) {
     const page = usePage();
-    const props = (page.props as { assistant?: AssistantProps }).assistant ?? {
-        enabled: false,
-        scope: null,
-        agents: [],
-    };
+    const props =
+        (page.props as { assistant?: AssistantProps }).assistant ?? NONE;
 
     const onNavigate = useCallback((path: string) => router.visit(path), []);
     const onChanged = useCallback(() => router.reload(), []);

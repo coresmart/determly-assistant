@@ -2,6 +2,7 @@
 
 namespace Coresmart\DetermlyAssistant;
 
+use Coresmart\DetermlyAssistant\Console\CheckCommand;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -22,6 +23,10 @@ class DetermlyAssistantServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__.'/../config/determly-assistant.php' => config_path('determly-assistant.php'),
         ], 'determly-assistant-config');
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([CheckCommand::class]);
+        }
 
         // Per user: each turn costs model tokens.
         RateLimiter::for('determly-assistant', function (Request $request) {

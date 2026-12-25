@@ -140,10 +140,10 @@ class AssistantController extends Controller
 
     private function respond(Request $request, AssistantAgent $agent, string|Decisions $prompt): Response
     {
-        $model = $agent->profile->model() ?? config('determly-assistant.model');
+        [$provider, $model] = $this->assistants->modelFor($agent->profile);
 
         return $agent
-            ->stream($prompt, provider: config('determly-assistant.provider'), model: $model ?: null)
+            ->stream($prompt, provider: $provider, model: $model)
             ->usingProtocol(new PersonaStreamProtocol(
                 fn (TextUsage $usage) => $this->limiter->record($agent->scope, $usage),
                 array_map(fn (AssistantTool $tool) => $tool->name(), $agent->changeTools()),
